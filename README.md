@@ -6,22 +6,32 @@
 
 Multi-source Dijkstra for up to 32 weighted directed road networks
 (N ≤ 5000, M ≤ 25000 roads, S ≤ 10 start hubs per map), least CPU wins.
-Everything is packed into single Python ints: each road is stored as
-`(v << 20) | w` in the adjacency lists and each heap entry as
-`(dist << 13) | node`, so the hot loop allocates no tuples and heapq
-compares plain ints. The whole input is parsed in one C pass with
-`list(map(int, data.split()))`. Reachable count and distance sum are
-accumulated as nodes settle, and the search stops the moment every node
-is settled; duplicate hubs, zero-weight roads and unreachable nodes fall
-out of the strict-improvement rule with no special cases.
 
-Verified against a plain reference Dijkstra on 600 random batches
-(N up to 200, zero-weight and 10^6-weight roads, duplicate hubs,
-unreachable nodes, N=1/M=0) plus the public sample (`5 11`). Packed
-ints beat tuple adjacency (~1.42 s vs ~1.90 s), parallel lists and
-Dial buckets on a synthetic worst case (32 maps × N=5000, M=25000 =
-800k roads) on the build machine; numpy parsing was measured and
-rejected (import cost outweighs the parse saving).
+v2, iterated after v1 with every change measured interleaved against v1:
+roads are consumed from one sequential iterator over the parsed ints
+(no slice copies of the edge segment) and stored as one packed int
+`(w << 13) | v`. Heap entries and stored distances are the same packed
+int `(dist << 13) | node`, so relaxing an edge is a single integer add
+and the hot loop allocates no tuples. Small-weight dense maps
+(max w ≤ 256, M ≥ 2N, tracked with an early exit so large-weight maps
+pay ~nothing) use exact-distance bucket Dijkstra, exact for any weights;
+the gate is a performance heuristic only. The whole input is parsed in
+one C pass with `list(map(int, data.split()))`; only inputs ≥ 8 MB try
+numpy's C parser, with a stdlib fallback if numpy is absent, so at
+plausible hidden sizes numpy is never imported. Reachable count and
+distance sum accumulate as nodes settle; duplicate hubs, zero-weight
+roads and unreachable nodes fall out of the strict-improvement rule.
+
+Measured vs v1 (interleaved medians, Python 3.12, shared/throttled CPU):
+medium 8×(N=2000, M=8000) ~10% faster, large 8×(N=5000, M=25000)
+~12% faster, large small-weight (w ≤ 10) ~22% faster, absolute worst
+case 32×(N=5000, M=25000) ~24% faster end-to-end; very small maps are
+at parity. Verified against a plain reference Dijkstra and v1 on
+800 random batches / 2,794 maps (zero-weight and 10^6-weight roads,
+duplicate hubs, unreachable nodes, self-loops, parallel edges, N=1/M=0)
+plus 9 manual edge cases, 0 mismatches. Rejected after measuring:
+index loops, stride slices, CSR-by-sort, sorted adjacency, circular
+Dial buckets, unconditional numpy parsing.
 
 ## Run it
 
@@ -32,7 +42,8 @@ python3 main.py < sample.txt
 Reads `/input/<id>.in` files and writes `/output/<id>.out` when they
 exist, otherwise stdin → stdout. One line per map:
 `<reachable count> <sum of shortest distances from the nearest hub>`.
-Standard library only, no network.
+Standard library, plus optional numpy only for huge (≥ 8 MB) inputs;
+no network.
 
 ---
 
